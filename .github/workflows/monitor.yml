@@ -2,8 +2,8 @@ name: Monitor de Editais UFAM
 
 on:
   schedule:
-    # Executa diariamente às 09:20 no horário de Manaus (UTC-4 = 13:20 UTC)
-    - cron: "20 13 * * *"
+    # Executa diariamente às 10:00 no horário de Manaus (UTC-4 = 14:00 UTC)
+    - cron: "0 14 * * *"
   workflow_dispatch:
 
 permissions:

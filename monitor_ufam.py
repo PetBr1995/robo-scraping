@@ -276,6 +276,12 @@ def main() -> None:
 
     if not novos_links:
         logger.info("Nenhum novo edital encontrado nesta execução.")
+        mensagem_sem_novidades = (
+            "✅ <b>Monitor UFAM — Verificação concluída</b>\n\n"
+            "Nenhum edital ou chamada nova encontrada hoje "
+            "(PPGI, IARTES, CONNOR, IComp e PROPESP)."
+        )
+        enviar_mensagem_telegram(telegram_token, telegram_chat_id, mensagem_sem_novidades)
         return
 
     logger.info("Encontrados %d novos links. Enviando alertas no Telegram...", len(novos_links))

@@ -188,10 +188,16 @@ def enviar_mensagem_telegram(token: str, chat_id: str, mensagem_html: str) -> bo
 
     try:
         resp = requests.post(endpoint, json=payload, timeout=REQUEST_TIMEOUT)
-        resp.raise_for_status()
+        if not resp.ok:
+            logger.error(
+                "Falha ao enviar mensagem no Telegram (HTTP %s): %s",
+                resp.status_code,
+                resp.text,
+            )
+            return False
         return True
     except requests.exceptions.RequestException as exc:
-        logger.error("Falha ao enviar mensagem no Telegram: %s", exc)
+        logger.error("Falha de rede ao enviar mensagem no Telegram: %s", exc)
         return False
 
 
@@ -252,14 +258,16 @@ def main() -> None:
             "Primeira execução detectada. Indexando %d links sem disparar alertas individuais.",
             len(links_atuais),
         )
-        salvar_estado(set(links_atuais.keys()))
         mensagem_ativacao = (
             "✅ <b>Monitor UFAM ativado com sucesso!</b>\n\n"
             f"📌 <b>{len(links_atuais)}</b> links atuais foram indexados como base inicial "
             "(PPGI, IARTES, CONNOR, IComp e PROPESP).\n"
             "🔔 A partir de agora, você receberá alertas automáticos apenas para novos editais e chamadas."
         )
-        enviar_mensagem_telegram(telegram_token, telegram_chat_id, mensagem_ativacao)
+        if not enviar_mensagem_telegram(telegram_token, telegram_chat_id, mensagem_ativacao):
+            logger.error("Não foi possível enviar a mensagem de ativação no Telegram. Abortando sem salvar estado.")
+            sys.exit(1)
+        salvar_estado(set(links_atuais.keys()))
         return
 
     novos_links = [

@@ -123,7 +123,7 @@ def link_relevante(texto: str, url: str, tipo_portal: str) -> bool:
     return True
 
 
-def coletar_links_portal(portal: Dict[str, str]) -> Dict[str, Dict[str, str]]:
+def coletar_links_portal(portal: Dict[str, str], falhas: List[Dict[str, str]]) -> Dict[str, Dict[str, str]]:
     """Extrai links relevantes de um portal sem interromper o loop em caso de erro."""
     encontrados: Dict[str, Dict[str, str]] = {}
     url_base = portal["url"]
@@ -143,9 +143,11 @@ def coletar_links_portal(portal: Dict[str, str]) -> Dict[str, Dict[str, str]]:
             resposta.encoding = resposta.apparent_encoding or "utf-8"
     except requests.exceptions.Timeout:
         logger.warning("Timeout ao acessar %s (%s). Pulando...", nome_portal, url_base)
+        falhas.append(portal)
         return encontrados
     except requests.exceptions.RequestException as exc:
         logger.warning("Erro de rede ao acessar %s (%s): %s. Pulando...", nome_portal, url_base, exc)
+        falhas.append(portal)
         return encontrados
 
     soup = BeautifulSoup(resposta.text, "html.parser")
@@ -236,6 +238,15 @@ def formatar_alerta(item: Dict[str, str]) -> str:
     )
 
 
+def formatar_falhas(falhas: List[Dict[str, str]]) -> str:
+    """Lista as fontes que não puderam ser lidas, para conferência manual."""
+    itens = "\n".join(
+        f"• <a href=\"{html.escape(p['url'], quote=True)}\">{html.escape(p['name'])}</a>"
+        for p in falhas
+    )
+    return f"⚠️ <b>Não consegui ler estas fontes. Confira manualmente:</b>\n{itens}"
+
+
 def main() -> None:
     telegram_token = os.environ.get("TELEGRAM_TOKEN", "").strip()
     telegram_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
@@ -248,10 +259,19 @@ def main() -> None:
     links_vistos = carregar_estado()
 
     links_atuais: Dict[str, Dict[str, str]] = {}
+    falhas: List[Dict[str, str]] = []
     for portal in MONITORED_URLS:
-        encontrados = coletar_links_portal(portal)
+        encontrados = coletar_links_portal(portal, falhas)
         for url, info in encontrados.items():
             links_atuais.setdefault(url, info)
+
+    for portal in falhas:
+        print(f"::warning::Fonte não lida: {portal['name']}")
+    if len(falhas) == len(MONITORED_URLS):
+        enviar_mensagem_telegram(telegram_token, telegram_chat_id, formatar_falhas(falhas))
+        sys.exit(1)
+    aviso = f"\n\n{formatar_falhas(falhas)}" if falhas else ""
+    lidas = ", ".join(html.escape(p["name"]) for p in MONITORED_URLS if p not in falhas)
 
     if primeira_execucao:
         logger.info(
@@ -261,8 +281,9 @@ def main() -> None:
         mensagem_ativacao = (
             "✅ <b>Monitor UFAM ativado com sucesso!</b>\n\n"
             f"📌 <b>{len(links_atuais)}</b> links atuais foram indexados como base inicial "
-            "(PPGI, IARTES, CONNOR, IComp e PROPESP).\n"
+            f"Fontes lidas: {lidas}.\n"
             "🔔 A partir de agora, você receberá alertas automáticos apenas para novos editais e chamadas."
+            f"{aviso}"
         )
         if not enviar_mensagem_telegram(telegram_token, telegram_chat_id, mensagem_ativacao):
             logger.error("Não foi possível enviar a mensagem de ativação no Telegram. Abortando sem salvar estado.")
@@ -278,8 +299,8 @@ def main() -> None:
         logger.info("Nenhum novo edital encontrado nesta execução.")
         mensagem_sem_novidades = (
             "✅ <b>Monitor UFAM — Verificação concluída</b>\n\n"
-            "Nenhum edital ou chamada nova encontrada hoje "
-            "(PPGI, IARTES, CONNOR, IComp e PROPESP)."
+            f"Nenhum edital ou chamada nova hoje nas fontes lidas: {lidas}."
+            f"{aviso}"
         )
         enviar_mensagem_telegram(telegram_token, telegram_chat_id, mensagem_sem_novidades)
         return
@@ -289,6 +310,9 @@ def main() -> None:
         mensagem = formatar_alerta(item)
         if enviar_mensagem_telegram(telegram_token, telegram_chat_id, mensagem):
             links_vistos.add(item["url"])
+
+    if falhas:
+        enviar_mensagem_telegram(telegram_token, telegram_chat_id, formatar_falhas(falhas))
 
     salvar_estado(links_vistos)
 
